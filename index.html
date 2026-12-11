@@ -292,6 +292,9 @@
             margin-bottom: 20px;
             page-break-after: always;
             page-break-inside: avoid;
+            break-after: page;
+            overflow: hidden;
+            flex-shrink: 0;
         }
 
         [contenteditable]:hover {
@@ -417,6 +420,20 @@
         .cert-signer-job { font-size: 0.6em; margin-right: 10px; }
         .cert-signer-name { font-weight: bold; letter-spacing: 0.1em; }
 
+        /* --- 自動文字サイズ調整用（1人1ページに収める） --- */
+        .cert-layer > *, .cert-header-area > * { flex-shrink: 0; }
+        .cert-title, .cert-record-area, .cert-team-info, .cert-org, .cert-signer, .cert-date {
+            white-space: nowrap;
+            overflow: hidden;
+            box-sizing: border-box;
+        }
+        .cert-title { width: 90%; text-align: center; }
+        .cert-record-area { width: 90%; }
+        .cert-team-info { margin-left: 0; padding-left: 20px; }
+        .cert-footer > * { max-width: 100%; }
+        .cert-org, .cert-signer { width: 100%; }
+        .cert-runner-line > * { flex: 0 0 auto; }
+
         @media print {
             body > * { display: none !important; }
             #print-preview-modal { 
@@ -435,10 +452,13 @@
             .certificate-page {
                 box-shadow: none;
                 margin: 0;
-                width: 100%;
-                height: 100%; 
+                width: 210mm;
+                height: 296mm;
                 page-break-after: always;
+                break-after: page;
             }
+            .certificate-page:last-child { page-break-after: auto; break-after: auto; }
+            html, body { margin: 0 !important; padding: 0 !important; background: none !important; }
             [contenteditable]:hover { background: none; outline: none; }
             
             @page {
@@ -1321,27 +1341,89 @@
 
         document.getElementById('print-preview-modal').style.display = 'block';
         
-        // 選手名の自動サイズ調整
+        // 文字サイズの自動調整（フォント読込後にも再実行）
         adjustFontSizes();
+        if (document.fonts && document.fonts.ready) document.fonts.ready.then(adjustFontSizes);
     }
 
     function adjustFontSizes() {
-        const names = document.querySelectorAll('.cert-runner-name');
-        names.forEach(nameEl => {
-            const line = nameEl.parentNode;
-            const sectionInfo = line.querySelector('.cert-section-info');
-            // 名前エリアの許容幅計算
-            const maxWidth = line.clientWidth - sectionInfo.offsetWidth - 50; 
-            
-            let fontSize = 4.2; // 初期サイズ
-            nameEl.style.fontSize = fontSize + 'em';
-            
-            while (nameEl.scrollWidth > maxWidth && fontSize > 1.0) {
-                fontSize -= 0.1;
-                nameEl.style.fontSize = fontSize + 'em';
-            }
-        });
+        document.querySelectorAll('.certificate-page').forEach(fitCertificate);
     }
+
+    // 1行要素：はみ出す間、文字サイズ(em)を縮める。最終サイズを返す
+    function fitWidth(el, baseEm, minEm) {
+        let size = baseEm;
+        el.style.fontSize = size + 'em';
+        for (let i = 0; i < 40 && el.scrollWidth > el.clientWidth + 1 && size > minEm; i++) {
+            size = Math.max(minEm, size * (el.clientWidth / el.scrollWidth) * 0.98);
+            el.style.fontSize = size + 'em';
+        }
+        return size;
+    }
+
+    // 「第◯区 ＋ 氏名 殿」の行：まず氏名を縮め、それでも入らなければ行全体を縮める
+    function fitRunnerLine(line) {
+        const sec = line.querySelector('.cert-section-info');
+        const name = line.querySelector('.cert-runner-name');
+        const gap = parseFloat(getComputedStyle(line).columnGap) || 20;
+        const over = () => sec.offsetWidth + name.offsetWidth + gap > line.clientWidth - 4;
+        line.style.fontSize = '1em';
+        let n = 4.2;
+        name.style.fontSize = n + 'em';
+        while (over() && n > 2.2) { n -= 0.1; name.style.fontSize = n + 'em'; }
+        let k = 1;
+        while (over() && k > 0.3) { k -= 0.03; line.style.fontSize = k + 'em'; }
+    }
+
+    // 1ページ分の調整：横幅 → 縦（ページ内に収まるまで）
+    function fitCertificate(page) {
+        if (!page) return;
+        const q = s => page.querySelector(s);
+        const title = q('.cert-title'), team = q('.cert-team-info'), line = q('.cert-runner-line');
+        const rec = q('.cert-record-area'), txt = q('.cert-text'), footer = q('.cert-footer');
+        const layer = q('.cert-layer');
+        footer.style.marginBottom = '';
+
+        const sizes = [
+            { el: title, size: fitWidth(title, 5, 2), min: 2 },
+            { el: rec,   size: fitWidth(rec, 2.5, 0.8), min: 1.2 },
+            { el: team,  size: fitWidth(team, 2.2, 0.8), min: 1.0 }
+        ];
+        fitRunnerLine(line);
+        fitWidth(q('.cert-date'), 1.6, 0.8);
+        fitWidth(q('.cert-org'), 2.0, 0.8);
+        fitWidth(q('.cert-signer'), 2.2, 0.8);
+
+        const overflow = () => {
+            const limit = layer.getBoundingClientRect().bottom - parseFloat(getComputedStyle(footer).marginBottom);
+            return footer.getBoundingClientRect().bottom > limit + 1;
+        };
+        // 本文を縮める
+        let ts = 2;
+        txt.style.fontSize = ts + 'em';
+        while (overflow() && ts > 0.9) { ts -= 0.1; txt.style.fontSize = ts + 'em'; }
+        // 記録(複数行に編集された場合など)・タイトルを縮める
+        for (const t of [sizes[1], sizes[0], sizes[2]]) {
+            while (overflow() && t.size > t.min) {
+                t.size = Math.max(t.min, t.size * 0.95);
+                t.el.style.fontSize = t.size + 'em';
+            }
+        }
+        // 最終手段：下余白を詰める
+        if (overflow()) footer.style.marginBottom = '5mm';
+    }
+
+    // 編集した時・印刷直前にも再調整
+    (function () {
+        const w = document.getElementById('certificates-wrapper');
+        let timer;
+        w.addEventListener('input', e => {
+            const p = e.target.closest && e.target.closest('.certificate-page');
+            clearTimeout(timer);
+            timer = setTimeout(() => fitCertificate(p), 300);
+        });
+        window.addEventListener('beforeprint', adjustFontSizes);
+    })();
 
     function closeCertificatePreview() {
         document.getElementById('print-preview-modal').style.display = 'none';
