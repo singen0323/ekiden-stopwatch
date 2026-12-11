@@ -831,6 +831,7 @@
                 header.forEach(h => { if (h.match(/\d+区走者/)) sc++; });
 
                 if (sc === 0) return alert("有効な駅伝結果CSVではありません");
+                const colorIdx = header.indexOf("タスキ色");
 
                 config.sectionCount = sc;
                 config.teamCount = rows.length - 1;
@@ -870,7 +871,7 @@
                     teams.push({
                         id: i - 1,
                         name: teamName,
-                        color: getRandomColor(),
+                        color: (colorIdx >= 0 && /^#[0-9a-fA-F]{6}$/.test((cols[colorIdx] || "").trim())) ? cols[colorIdx].trim() : getRandomColor(),
                         runners: runners,
                         currentSection: sc, 
                         splits: splits,
@@ -1241,6 +1242,7 @@
         let csvContent = "\ufeff"; 
         let header = ["順位", "チーム名", "総合タイム"];
         for(let i=1; i<=config.sectionCount; i++) header.push(`${i}区走者`, `${i}区間タイム`, `${i}区通過`, "備考");
+        header.push("タスキ色");
         csvContent += header.join(",") + "\n";
         let sortedTeams = [...teams].sort((a, b) => {
             if (!a.finishTime) return 1;
@@ -1257,6 +1259,7 @@
                     row.push(`"${split.runner}"`, formatTimeDigit(split.netTime), formatTimeDigit(split.finishTime), note);
                 } else { row.push("-", "-", "-", "-"); }
             }
+            row.push(t.color || "");
             csvContent += row.join(",") + "\n";
         });
         const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
